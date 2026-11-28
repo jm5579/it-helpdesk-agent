@@ -92,3 +92,20 @@ async def test_record_requires_known_outcome(mcp_pool: Pool) -> None:
     async with mcp_pool.connection() as conn:
         with pytest.raises(errors.CheckViolation):
             await record(conn, event)
+
+
+async def test_audit_row_survives_a_pool_without_autocommit(db: Any, auditor_pool: Pool) -> None:
+    """Production wiring may use psycopg's default pool (autocommit off); rows must still land."""
+    pool: Pool = AsyncConnectionPool(db.mcp_dsn, min_size=1, max_size=1, open=False)
+    await pool.open(wait=True)
+    try:
+        async with pool.connection() as conn:
+            event_id = await record(
+                conn,
+                AuditEvent(
+                    request_id=uuid4(), actor_sub="sub-x", tool="search_kb", outcome="allowed"
+                ),
+            )
+    finally:
+        await pool.close()
+    assert (await _row(auditor_pool, event_id))["actor_sub"] == "sub-x"
