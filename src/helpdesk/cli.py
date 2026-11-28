@@ -11,12 +11,15 @@ from typing import Annotated, Any
 import typer
 from dotenv import dotenv_values
 from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
 
 from helpdesk.company import generate_company
 from helpdesk.company.store import load_devices
 from helpdesk.config import Settings
 from helpdesk.db.bootstrap import set_login_passwords
 from helpdesk.db.migrate import apply_migrations
+from helpdesk.evals.datasets import load_golden
+from helpdesk.evals.retrieval import RetrievalReport, run_retrieval_eval
 from helpdesk.kb.articles import load_articles
 from helpdesk.kb.embedding import FastEmbedder
 from helpdesk.kb.ingest import IngestReport, ingest
@@ -130,3 +133,42 @@ def seed() -> None:
     """Load the fictional company's devices and ingest the knowledge base, as the owner."""
     devices, report = run_async(_seed(Settings()))  # type: ignore[call-arg]
     typer.echo(f"devices: {devices}, articles: {report.articles}, chunks: {report.chunks}")
+
+
+evals_app = typer.Typer(no_args_is_help=True, help="Evaluations.")
+app.add_typer(evals_app, name="evals")
+
+
+async def _retrieval(settings: Settings, golden: Path, k: int) -> RetrievalReport:
+    company = generate_company()
+    articles = load_articles(settings.kb_dir, company.group_paths())
+    visibility = {a.id: frozenset(a.visible_to) for a in articles}
+    embedder = FastEmbedder(settings.embedding_model)
+    pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
+        settings.mcp_database_url, kwargs={"autocommit": True}, min_size=1, max_size=2, open=False
+    )
+    await pool.open(wait=True)
+    try:
+        return await run_retrieval_eval(
+            pool, load_golden(golden), company, embedder, visibility=visibility, k=k
+        )
+    finally:
+        await pool.close()
+
+
+@evals_app.command("retrieval")
+def evals_retrieval(
+    min_recall: Annotated[float, typer.Option(help="Fail below this recall@k.")] = 0.0,
+    golden: Annotated[Path, typer.Option(help="Golden question file.")] = Path("evals/golden.yaml"),
+    k: Annotated[int, typer.Option(help="Results per question.")] = 5,
+) -> None:
+    """Search every golden question as its asker. Fails on any leak or low recall."""
+    report = run_async(_retrieval(Settings(), golden, k))  # type: ignore[call-arg]
+    typer.echo(
+        f"retrieval: {report.cases} cases, recall@{k} {report.recall_at_k:.3f},"
+        f" leaks {len(report.leaks)}, misses {', '.join(report.misses) or 'none'}"
+    )
+    for leak in report.leaks:
+        typer.echo(f"LEAK {leak.case_id}: {leak.article_id}", err=True)
+    if report.leaks or report.recall_at_k < min_recall:
+        raise typer.Exit(1)

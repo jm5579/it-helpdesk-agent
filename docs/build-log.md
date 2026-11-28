@@ -32,3 +32,11 @@ fixed it" section is drawn from here, so entries are written as they happen, not
   Worse, the loader let the YAML library's error escape, so the message didn't say which file.
 - **Fix:** the loader now wraps YAML errors in `ArticleError` naming the file (with a test), and the
   five titles are quoted.
+
+## 2026-11-28: Retrieval baseline
+
+- First run of `helpdesk evals retrieval` on the seeded database: **100 cases, recall@5 1.000,
+  0 leaks.** The CI bar is set at 0.95 (baseline minus 0.05), and any leak fails the job.
+- **Caveat, written down on purpose:** the same author wrote the questions and the articles, so the
+  wording overlaps more than real employees' questions will. Perfect recall here is an optimistic
+  number. The live agent eval in phase 2, and later real pilot questions, are the honest test.
