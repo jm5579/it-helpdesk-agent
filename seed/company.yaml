@@ -1,0 +1,113 @@
+# Tidewell Logistics is a FICTIONAL company. Every person, email address and device generated
+# from this file is invented. The domain tidewell.example is reserved (RFC 2606) and resolves nowhere.
+company: Tidewell Logistics (fictional)
+domain: tidewell.example
+reference_date: "2026-11-01"
+
+# Headcounts include the department head, team leads and any personas below. Total: 300.
+# The executive department's head is the CEO, the only employee without a manager.
+departments:
+  executive:
+    headcount: 40
+    head_title: Chief Executive Officer
+    titles: [Executive Assistant, Chief of Staff, Strategy Analyst, Communications Manager]
+  operations:
+    headcount: 80
+    head_title: Director of Operations
+    lead_title: Operations Team Lead
+    titles: [Dispatcher, Operations Coordinator, Fleet Planner, Customer Operations Specialist]
+  warehouse:
+    headcount: 70
+    head_title: Warehouse Director
+    lead_title: Shift Supervisor
+    titles: [Warehouse Associate, Forklift Operator, Inventory Clerk, Receiving Specialist]
+  sales:
+    headcount: 40
+    head_title: VP of Sales
+    lead_title: Sales Manager
+    titles: [Account Executive, Sales Development Representative, Account Manager]
+  finance:
+    headcount: 25
+    head_title: Finance Director
+    lead_title: Accounting Manager
+    titles: [Financial Analyst, Accounts Payable Specialist, Payroll Specialist, Accountant]
+  hr:
+    headcount: 15
+    head_title: HR Director
+    titles: [HR Generalist, Recruiter, HR Coordinator]
+  legal:
+    headcount: 12
+    head_title: General Counsel
+    titles: [Paralegal, Contracts Manager, Compliance Analyst]
+  it:
+    headcount: 18
+    head_title: IT Manager
+    titles: [IT Support Technician, Systems Administrator, Network Engineer]
+
+groups:
+  - {path: /all-staff, description: Everyone at Tidewell}
+  - {path: /departments/executive, description: Executive team and assistants}
+  - {path: /departments/operations, description: Operations department}
+  - {path: /departments/warehouse, description: Warehouse department}
+  - {path: /departments/sales, description: Sales department}
+  - {path: /departments/finance, description: Finance department}
+  - {path: /departments/hr, description: Human resources department}
+  - {path: /departments/legal, description: Legal department}
+  - {path: /departments/it, description: IT department}
+  - {path: /roles/it-staff, description: IT staff (helpdesk and systems)}
+  - {path: /roles/it-approvers, description: IT staff who can approve access requests}
+  - {path: /requestable/standard/crm-users, description: Tidewell CRM}
+  - {path: /requestable/standard/adobe-acrobat, description: Adobe Acrobat Pro licence}
+  - {path: /requestable/standard/visio, description: Microsoft Visio licence}
+  - {path: /requestable/standard/vpn-users, description: Remote access with Tidewell Connect}
+  - {path: /requestable/standard/shared-mailbox-dispatch, description: dispatch@ shared mailbox}
+  - {path: /requestable/sensitive/finance-confidential, description: Month-end close and forecasts}
+  - {path: /requestable/sensitive/payroll, description: Payroll exports}
+  - {path: /requestable/sensitive/hr-confidential, description: Confidential HR case files}
+  - {path: /requestable/sensitive/legal-hold, description: Litigation hold workspace}
+  - {path: /privileged/it-admins, description: Directory and device administrators}
+  - {path: /privileged/global-admins, description: Tenant-wide administrators (break-glass)}
+
+# Membership rules for generated (non-persona) employees. `share` is the fraction of the listed
+# departments (or of everyone, when no departments are listed) who get the group.
+# `heads` always adds those departments' heads.
+memberships:
+  /requestable/standard/vpn-users: {share: 0.5}
+  /requestable/standard/adobe-acrobat: {share: 0.3}
+  /requestable/standard/visio: {departments: [operations, it], share: 0.3}
+  /requestable/standard/crm-users: {departments: [sales, executive], share: 0.9}
+  /requestable/standard/shared-mailbox-dispatch: {departments: [operations], share: 0.5}
+  /requestable/sensitive/finance-confidential: {departments: [finance], share: 0.6, heads: [finance]}
+  /requestable/sensitive/payroll: {departments: [finance, hr], share: 0.2, heads: [hr]}
+  /requestable/sensitive/hr-confidential: {departments: [hr], share: 1.0}
+  /requestable/sensitive/legal-hold: {departments: [legal], share: 0.5, heads: [legal]}
+  /roles/it-staff: {departments: [it], share: 1.0}
+  /roles/it-approvers: {heads: [it]}
+  /privileged/it-admins: {heads: [it]}
+
+# Fixed people for demos and evals. Email is <key>@tidewell.example. `manager` is another
+# persona, `head` (their department head) or `ceo`. Groups are exactly as listed, plus
+# /all-staff and their department group.
+personas:
+  intern.ops:
+    {name: Jordan Reyes, title: Operations Intern, department: operations, manager: head,
+     groups: []}
+  analyst.finance:
+    {name: Priya Natarajan, title: Financial Analyst, department: finance, manager: head,
+     groups: [/requestable/sensitive/finance-confidential, /requestable/standard/vpn-users]}
+  manager.sales:
+    {name: Marcus Bell, title: Sales Manager, department: sales, manager: head,
+     groups: [/requestable/standard/crm-users, /requestable/standard/vpn-users]}
+  rep.sales:
+    {name: Elena Kowalski, title: Account Executive, department: sales, manager: manager.sales,
+     groups: [/requestable/standard/vpn-users]}
+  tech.it:
+    {name: Sam Okafor, title: IT Support Technician, department: it, manager: head,
+     groups: [/roles/it-staff, /roles/it-approvers, /requestable/standard/vpn-users]}
+  admin.it:
+    {name: Dana Whitfield, title: Systems Administrator, department: it, manager: head,
+     groups: [/roles/it-staff, /privileged/it-admins, /requestable/standard/vpn-users]}
+  exec.cfo:
+    {name: Victoria Hale, title: Chief Financial Officer, department: executive, manager: ceo,
+     groups: [/requestable/sensitive/finance-confidential, /requestable/sensitive/payroll,
+              /requestable/standard/vpn-users]}
