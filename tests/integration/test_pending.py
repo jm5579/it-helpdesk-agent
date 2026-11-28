@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -213,14 +214,36 @@ async def test_deny_short_circuits(env: PendingEnv) -> None:
         await env.decide(action.id, nonce, env.who("tech.it"))
 
 
-async def test_concurrent_final_approvals_ready_once(env: PendingEnv) -> None:
+async def test_concurrent_final_approvals_ready_once(env: PendingEnv, db: Any) -> None:
+    """Two IT approvers click the last step at the same moment, on separate connections.
+
+    Each click gets its own connection up front, so the two transactions really overlap; with a
+    shared pool of one connection they'd run one after the other and the test would prove nothing.
+    """
     action, nonce = await env.create(env.who("rep.sales"), Approve(("manager", "it")), PAYROLL)
     assert await env.decide(action.id, nonce, env.who("manager.sales")) == "recorded"
-    results = await asyncio.gather(
-        env.decide(action.id, nonce, env.who("tech.it")),
-        env.decide(action.id, nonce, env.second_it_approver),
-        return_exceptions=True,
-    )
+    conns = [await psycopg.AsyncConnection.connect(db.mcp_dsn, autocommit=True) for _ in range(2)]
+    try:
+        results = await asyncio.gather(
+            *(
+                decide(
+                    conn,
+                    action_id=action.id,
+                    nonce=nonce,
+                    approver=approver,
+                    approve=True,
+                    now=NOW,
+                    identity=env.identity,
+                )
+                for conn, approver in zip(
+                    conns, (env.who("tech.it"), env.second_it_approver), strict=True
+                )
+            ),
+            return_exceptions=True,
+        )
+    finally:
+        for conn in conns:
+            await conn.close()
     assert [r for r in results if r == "ready"] == ["ready"]
     assert sum(isinstance(r, DecisionRejected) for r in results) == 1
 
