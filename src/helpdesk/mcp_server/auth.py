@@ -52,35 +52,49 @@ class StaticJwks:
 
 
 class RemoteJwks:
-    """The issuer's published keys, cached for `ttl_s` and re-fetched for an unknown key id."""
+    """The issuer's published keys, cached for `ttl_s`.
+
+    An unknown key id or a stale cache triggers a refresh, but at most once per
+    `min_refresh_s`: requests carrying made-up key ids can't make this server hammer the
+    identity provider. If a refresh fails, the keys already cached keep working.
+    """
 
     def __init__(
         self,
         url: str,
         *,
         ttl_s: int = 300,
+        min_refresh_s: int = 30,
         client_factory: Callable[[], httpx2.AsyncClient] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._url = url
         self._ttl_s = ttl_s
+        self._min_refresh_s = min_refresh_s
         self._client_factory = client_factory or (lambda: httpx2.AsyncClient(timeout=5.0))
+        self._clock = clock
         self._keys: dict[str, Any] = {}
-        self._fetched_at = 0.0
+        self._fetched_at = float("-inf")
+        self._attempted_at = float("-inf")
 
     async def _refresh(self) -> None:
         async with self._client_factory() as client:
             response = await client.get(self._url)
             response.raise_for_status()
-            self._keys = _keys(response.json())
-        self._fetched_at = time.monotonic()
+            keys = _keys(response.json())  # parse fully before replacing the cache
+        self._keys = keys
+        self._fetched_at = self._clock()
 
     async def key_for(self, kid: str) -> Any:
-        stale = time.monotonic() - self._fetched_at > self._ttl_s
-        if kid not in self._keys or stale:
+        now = self._clock()
+        wanted = kid not in self._keys or now - self._fetched_at > self._ttl_s
+        if wanted and now - self._attempted_at >= self._min_refresh_s:
+            self._attempted_at = now
             try:
                 await self._refresh()
-            except httpx2.HTTPError:
-                raise AuthError("signing keys unavailable") from None
+            except (httpx2.HTTPError, ValueError, jwt.PyJWTError):
+                if not self._keys:
+                    raise AuthError("signing keys unavailable") from None
         try:
             return self._keys[kid]
         except KeyError:
