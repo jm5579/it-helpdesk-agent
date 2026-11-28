@@ -5,13 +5,14 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from tests.support.private_names import private_names
 
 from helpdesk.company import generate_company
 from helpdesk.kb.articles import Article, load_articles
 from helpdesk.kb.chunking import chunk_article
 
 KB_DIR = Path("kb/articles")
-DENYLIST: tuple[str, ...] = ()  # real names are kept outside the repo
+DENYLIST = private_names()  # real names live only in the local, git-ignored .env
 EXPECTED_COUNTS = {
     "accounts": 8,
     "mfa": 8,
