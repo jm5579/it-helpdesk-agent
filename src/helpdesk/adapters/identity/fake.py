@@ -10,7 +10,12 @@ class FakeIdentityProvider:
         self._by_email = {e.email.lower(): e.sub for e in company.employees}
         self._groups = set(company.group_paths())
         self._memberships = {e.sub: set(e.groups) for e in company.employees}
+        self._managers = {e.sub: e.manager_sub for e in company.employees}
         self.mutations: list[tuple[str, str, str]] = []
+
+    def set_manager(self, sub: str, manager_sub: str | None) -> None:
+        """Simulate an HR change (a reorg) between a request and its approval."""
+        self._managers[sub] = manager_sub
 
     def _user(self, employee: Employee) -> DirectoryUser:
         return DirectoryUser(
@@ -19,7 +24,7 @@ class FakeIdentityProvider:
             name=employee.name,
             title=employee.title,
             department=employee.department,
-            manager_sub=employee.manager_sub,
+            manager_sub=self._managers[employee.sub],
             groups=frozenset(self._memberships[employee.sub]),
         )
 
