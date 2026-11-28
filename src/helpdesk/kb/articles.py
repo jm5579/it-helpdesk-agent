@@ -61,7 +61,10 @@ def _parse(path: Path, known_groups: Collection[str]) -> Article:
     if not text.startswith("---\n") or "\n---\n" not in text[3:]:
         raise fail("must start with YAML frontmatter between --- lines")
     front_text, body = text[4:].split("\n---\n", 1)
-    front: Any = yaml.safe_load(front_text)
+    try:
+        front: Any = yaml.safe_load(front_text)
+    except yaml.YAMLError as exc:
+        raise fail(f"frontmatter is not valid YAML ({exc.__class__.__name__})") from exc
     if not isinstance(front, dict):
         raise fail("frontmatter must be a mapping")
     for key in front:

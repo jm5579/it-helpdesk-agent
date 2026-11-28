@@ -62,6 +62,14 @@ def test_rejects_missing_frontmatter(tmp_path: Path) -> None:
         load_articles(tmp_path, KNOWN)
 
 
+def test_malformed_yaml_names_the_file(tmp_path: Path) -> None:
+    text = "---\nid: KB-0100\ntitle: Teams meetings: no audio\ncategory: m365\n"
+    text += "visible_to: [/all-staff]\n---\nBody.\n"
+    (tmp_path / "KB-0100-teams.md").write_text(text, encoding="utf-8")
+    with pytest.raises(ArticleError, match=r"KB-0100-teams\.md: frontmatter is not valid YAML"):
+        load_articles(tmp_path, KNOWN)
+
+
 def test_rejects_empty_body(tmp_path: Path) -> None:
     _write(tmp_path, "bad.md", VALID_FRONT, body="\n  \n")
     with pytest.raises(ArticleError, match="body must not be empty"):

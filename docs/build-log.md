@@ -23,3 +23,12 @@ fixed it" section is drawn from here, so entries are written as they happen, not
   asks pytest-asyncio for a selector loop on Windows (`pytest_asyncio_loop_factories`).
 - **Note:** the KB ingest runs as the migration owner (the `postgres` superuser locally and in CI),
   which bypasses RLS by design. Every runtime read goes through `mcp_server`, which can't.
+
+## 2026-11-28: Article titles with a colon broke the loader
+
+- **Broke:** the first full corpus run crashed with a raw `yaml.scanner.ScannerError` on
+  "Teams meetings: can't join, or no audio".
+- **Why:** in YAML, an unquoted `: ` inside a value starts a mapping. Five of the 84 titles had one.
+  Worse, the loader let the YAML library's error escape, so the message didn't say which file.
+- **Fix:** the loader now wraps YAML errors in `ArticleError` naming the file (with a test), and the
+  five titles are quoted.
