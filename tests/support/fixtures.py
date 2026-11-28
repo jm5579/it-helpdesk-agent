@@ -159,14 +159,24 @@ async def seeded_devices(owner_pool: AsyncConnectionPool[Any], company: Company)
 
 
 @pytest.fixture
-def tools(
+async def tools(
+    owner_pool: AsyncConnectionPool[Any],
     mcp_pool: AsyncConnectionPool[Any],
     embedder: MemoEmbedder,
     company: Company,
     ingested: IngestReport,
     seeded_devices: int,
 ) -> ToolEnv:
-    """Fresh fake directory and ticket system per test; real Postgres (KB, devices, audit)."""
+    """Fresh fake directory and ticket system per test; real Postgres (KB, devices, audit).
+
+    Open requests and rate-limit history are cleared first, so each test starts with nobody
+    waiting on an approval (the database is shared by the whole session).
+    """
+    async with owner_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE ops.pending_actions SET status = 'cancelled' WHERE status = 'pending'"
+        )
+        await conn.execute("DELETE FROM ops.rate_events")
     identity = FakeIdentityProvider(company)
     tickets = FakeTicketSystem(
         {e.email for e in company.employees if "/roles/it-staff" in e.groups}

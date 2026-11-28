@@ -196,3 +196,36 @@ async def test_executor_refuses_unapproved_action(tools: ToolEnv) -> None:
     result = await execute_action(tools.deps, action)
     assert result == {"error": "not approved"}
     assert tools.identity.mutations == []
+
+
+async def test_duplicate_request_returns_the_open_one(tools: ToolEnv, owner_pool: Pool) -> None:
+    rep = tools.principal("rep.sales")
+    args = {"group": CRM, "justification": "New Midwest accounts"}
+    first = await tools.call("rep.sales", "request_group_access", args)
+    before = await _pending_count(owner_pool, rep.sub)
+    again = await tools.call("rep.sales", "request_group_access", args)
+    assert (again.status, again.request_id) == ("pending_approval", first.request_id)
+    assert await _pending_count(owner_pool, rep.sub) == before  # no second approval request
+
+
+async def test_access_requests_are_rate_limited(tools: ToolEnv) -> None:
+    groups = [
+        "/requestable/standard/adobe-acrobat",
+        "/requestable/standard/visio",
+        "/requestable/standard/shared-mailbox-dispatch",
+        "/requestable/sensitive/finance-confidential",
+        "/requestable/sensitive/payroll",
+    ]
+    for group in groups:
+        r = await tools.call(
+            "rep.sales",
+            "request_group_access",
+            {"group": group, "justification": "Needed for work"},
+        )
+        assert r.status == "pending_approval"
+    with pytest.raises(ToolDenied, match="Too many access requests"):
+        await tools.call(
+            "rep.sales",
+            "request_group_access",
+            {"group": "/requestable/sensitive/hr-confidential", "justification": "Needed for work"},
+        )
