@@ -196,3 +196,80 @@ def test_from_claims_normalizes(company: Company) -> None:
     assert p.email == "rep.sales@tidewell.example"
     assert p.groups == frozenset()
     assert p.name == "rep.sales@tidewell.example"
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _jwks_client(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> Callable[[], httpx2.AsyncClient]:
+    return lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+
+
+async def test_unknown_kids_cannot_force_a_fetch_per_request(
+    issuer: FakeIssuer, company: Company
+) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(str(request.url))
+        return httpx2.Response(200, json=issuer.jwks())
+
+    clock = _Clock()
+    jwks = RemoteJwks(
+        "https://idp.invalid/certs", client_factory=_jwks_client(handler), clock=clock
+    )
+    v = JwtVerifier(issuer.issuer, AUDIENCE, jwks)
+    intern = company.persona("intern.ops")
+    await v.principal(issuer.mint(intern))
+    for kid in ("attacker-1", "attacker-2", "attacker-3"):
+        with pytest.raises(AuthError, match="key"):
+            await v.principal(issuer.mint_claims(issuer.base_claims(intern), kid=kid))
+    assert len(calls) == 1  # unknown kids inside the refresh interval don't trigger fetches
+    clock.now += 31
+    with pytest.raises(AuthError, match="key"):
+        await v.principal(issuer.mint_claims(issuer.base_claims(intern), kid="attacker-4"))
+    assert len(calls) == 2
+
+
+async def test_stale_keys_are_kept_when_a_refresh_fails(
+    issuer: FakeIssuer, company: Company
+) -> None:
+    healthy = [True]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=issuer.jwks()) if healthy[0] else httpx2.Response(503)
+
+    clock = _Clock()
+    jwks = RemoteJwks(
+        "https://idp.invalid/certs", ttl_s=0, client_factory=_jwks_client(handler), clock=clock
+    )
+    v = JwtVerifier(issuer.issuer, AUDIENCE, jwks)
+    token = issuer.mint(company.persona("intern.ops"))
+    await v.principal(token)
+    healthy[0] = False
+    clock.now += 60
+    assert (await v.principal(token)).email == "intern.ops@tidewell.example"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(200, text="not json"),
+        httpx2.Response(200, json={"keys": [{"kty": "RSA", "kid": "k"}]}),
+    ],
+)
+async def test_malformed_key_set_is_an_auth_error(
+    issuer: FakeIssuer, company: Company, response: httpx2.Response
+) -> None:
+    jwks = RemoteJwks("https://idp.invalid/certs", client_factory=_jwks_client(lambda r: response))
+    with pytest.raises(AuthError):
+        await JwtVerifier(issuer.issuer, AUDIENCE, jwks).principal(
+            issuer.mint(company.persona("intern.ops"))
+        )
