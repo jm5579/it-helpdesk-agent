@@ -9,3 +9,17 @@ fixed it" section is drawn from here, so entries are written as they happen, not
 - **Broke:** `uv` wasn't found right after `winget install`. **Why:** winget adds it to `PATH`, but
   only for new shells; the running session kept the old `PATH`. **Fix:** call it from the WinGet
   package folder until the next session. CI is unaffected because it uses `astral-sh/setup-uv`.
+
+## 2026-11-28: Database tests hung on Windows
+
+- **Broke:** the first integration run never finished, and Postgres showed no connection from it.
+- **Why:** the connection strings used `localhost`. On Windows that resolves to IPv6 `::1` first,
+  but Docker Desktop publishes Postgres on `127.0.0.1` only, and the IPv6 attempt hangs instead of
+  being refused. A timed probe showed it: `127.0.0.1` connected in 0.03 s, `localhost` in 10 s
+  (the full `connect_timeout`). Each test opens several connections, so the suite looked frozen.
+- **Fix:** `helpdesk init` now writes `127.0.0.1`, with a test pinning it. Existing `.env` files
+  needed their host changed by hand, because `init` never overwrites values.
+- **Also:** psycopg's async mode can't use Windows' default Proactor event loop, so the test suite
+  asks pytest-asyncio for a selector loop on Windows (`pytest_asyncio_loop_factories`).
+- **Note:** the KB ingest runs as the migration owner (the `postgres` superuser locally and in CI),
+  which bypasses RLS by design. Every runtime read goes through `mcp_server`, which can't.

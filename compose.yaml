@@ -1,0 +1,22 @@
+# Local stack. Phase 1 runs Postgres only; later phases add Keycloak, Zammad, Phoenix and the apps.
+# Run `uv run helpdesk init` once first: it writes the git-ignored .env these values come from.
+name: it-helpdesk-agent
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "uv run helpdesk init" first}
+      POSTGRES_DB: helpdesk
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d helpdesk"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

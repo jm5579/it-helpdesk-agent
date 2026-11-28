@@ -35,7 +35,13 @@ def test_init_writes_env_once(tmp_path: Path) -> None:
     first = env.read_text()
     for key in SECRET_KEYS:
         assert re.search(rf"^{key}=[A-Za-z0-9_-]{{32,}}$", first, re.M), key
-    assert re.search(r"^HELPDESK_MCP_DATABASE_URL=postgresql://mcp_server:", first, re.M)
+    # IPv4 on purpose: on Windows `localhost` tries ::1 first, and Docker publishes the port on
+    # 127.0.0.1 only, so every connection stalled ~10 s before falling back (docs/build-log.md).
+    assert re.search(
+        r"^HELPDESK_MCP_DATABASE_URL=postgresql://mcp_server:[^@]+@127\.0\.0\.1:5432/helpdesk$",
+        first,
+        re.M,
+    )
     assert runner.invoke(app, ["init", "--path", str(env)]).exit_code == 0
     assert env.read_text() == first  # never overwrites existing secrets
 
