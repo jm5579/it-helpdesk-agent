@@ -125,6 +125,17 @@ async def run_tool[I: BaseModel, O: BaseModel](
         except ToolInputError as exc:
             await _audit(ctx, spec.name, "rejected", started=started, args=dumped, reason=str(exc))
             raise
+        except ToolDenied as exc:  # e.g. a rate limit
+            await _audit(
+                ctx,
+                spec.name,
+                "denied",
+                started=started,
+                decision="deny",
+                args=dumped,
+                reason=exc.reason,
+            )
+            raise
         if early is not None:
             await _audit(
                 ctx, spec.name, "allowed", started=started, args=dumped, reason="no change needed"
