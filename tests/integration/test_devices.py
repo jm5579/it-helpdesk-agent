@@ -6,7 +6,6 @@ from psycopg_pool import AsyncConnectionPool
 from helpdesk.adapters.devices.fake import FakeDeviceInventory
 from helpdesk.adapters.devices.postgres import PostgresDeviceInventory
 from helpdesk.company import Company
-from helpdesk.company.store import load_devices
 from helpdesk.mcp_server.principal import Principal
 
 Pool = AsyncConnectionPool[Any]
@@ -15,12 +14,6 @@ Pool = AsyncConnectionPool[Any]
 def _principal(company: Company, persona: str) -> Principal:
     e = company.persona(persona)
     return Principal(e.sub, e.email, e.name, e.groups, "test")
-
-
-@pytest.fixture(scope="session")
-async def seeded_devices(owner_pool: Pool, company: Company) -> int:
-    async with owner_pool.connection() as conn:
-        return await load_devices(conn, company.devices)
 
 
 @pytest.fixture(params=["postgres", "fake"])

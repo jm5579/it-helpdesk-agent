@@ -5,6 +5,7 @@ import secrets
 import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,13 +16,20 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
 from tests.support.embedding import MemoEmbedder
+from tests.support.tools import ToolEnv
 
+from helpdesk.adapters.devices.postgres import PostgresDeviceInventory
+from helpdesk.adapters.identity.fake import FakeIdentityProvider
+from helpdesk.adapters.tickets.fake import FakeTicketSystem
 from helpdesk.company import Company, generate_company
+from helpdesk.company.store import load_devices
+from helpdesk.config import Settings
 from helpdesk.db.bootstrap import set_login_passwords
 from helpdesk.db.migrate import apply_migrations
 from helpdesk.kb.articles import Article, load_articles
 from helpdesk.kb.embedding import FastEmbedder
 from helpdesk.kb.ingest import IngestReport, ingest
+from helpdesk.mcp_server.deps import Deps
 
 # Roles are cluster-wide, so tests reuse the developer's role passwords when .env has them;
 # otherwise (CI) they get fresh random ones.
@@ -135,3 +143,35 @@ async def ingested(
 ) -> IngestReport:
     async with owner_pool.connection() as conn:
         return await ingest(conn, corpus, embedder)
+
+
+@pytest.fixture(scope="session")
+async def seeded_devices(owner_pool: AsyncConnectionPool[Any], company: Company) -> int:
+    async with owner_pool.connection() as conn:
+        return await load_devices(conn, company.devices)
+
+
+@pytest.fixture
+def tools(
+    mcp_pool: AsyncConnectionPool[Any],
+    embedder: MemoEmbedder,
+    company: Company,
+    ingested: IngestReport,
+    seeded_devices: int,
+) -> ToolEnv:
+    """Fresh fake directory and ticket system per test; real Postgres (KB, devices, audit)."""
+    identity = FakeIdentityProvider(company)
+    tickets = FakeTicketSystem(
+        {e.email for e in company.employees if "/roles/it-staff" in e.groups}
+    )
+    settings = Settings(_env_file=None, env="test", database_url="x", mcp_database_url="y")  # type: ignore[call-arg]
+    deps = Deps(
+        settings=settings,
+        pool=mcp_pool,
+        identity=identity,
+        tickets=tickets,
+        devices=PostgresDeviceInventory(mcp_pool),
+        embedder=embedder,
+        clock=lambda: datetime.now(UTC),
+    )
+    return ToolEnv(deps, identity, tickets, company)
