@@ -252,10 +252,10 @@ async def load(conn: AsyncConnection[Any], action_id: UUID) -> PendingAction | N
 async def mark_executed(
     conn: AsyncConnection[Any], action_id: UUID, *, ok: bool, result: Mapping[str, Any]
 ) -> bool:
-    """Record the outcome of running an approved action. False if it wasn't awaiting execution."""
+    """Record the outcome of a claimed action. False if it wasn't being executed."""
     cur = await conn.execute(
         "UPDATE ops.pending_actions SET status = %s, executed_at = now(), result = %s"
-        " WHERE id = %s AND status = 'approved'",
+        " WHERE id = %s AND status = 'executing'",
         ("executed" if ok else "failed", Jsonb(dict(result)), action_id),
     )
     return cur.rowcount == 1
@@ -266,5 +266,32 @@ async def expire_stale(conn: AsyncConnection[Any], *, now: datetime) -> int:
         "UPDATE ops.pending_actions SET status = 'expired'"
         " WHERE status = 'pending' AND expires_at <= %s",
         (now,),
+    )
+    return cur.rowcount
+
+
+async def claim_for_execution(
+    conn: AsyncConnection[Any], action_id: UUID, *, now: datetime
+) -> PendingAction | None:
+    """Atomically move an approved action to 'executing'. Only one caller can ever win."""
+    cur = await conn.execute(
+        "UPDATE ops.pending_actions SET status = 'executing', claimed_at = %s"
+        " WHERE id = %s AND status = 'approved' RETURNING id",
+        (now, action_id),
+    )
+    if await cur.fetchone() is None:
+        return None
+    return await load(conn, action_id)
+
+
+async def fail_stale_executions(
+    conn: AsyncConnection[Any], *, now: datetime, older_than: timedelta = timedelta(minutes=15)
+) -> int:
+    """Mark runs that died midway (still 'executing' long after their claim) as failed."""
+    cur = await conn.execute(
+        "UPDATE ops.pending_actions SET status = 'failed', executed_at = %s,"
+        ' result = \'{"error": "execution did not finish"}\'::jsonb'
+        " WHERE status = 'executing' AND claimed_at < %s",
+        (now, now - older_than),
     )
     return cur.rowcount

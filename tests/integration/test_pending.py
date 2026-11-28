@@ -16,6 +16,7 @@ from helpdesk.mcp_server.pending import (
     DecisionResult,
     PendingAction,
     RequiredApproval,
+    claim_for_execution,
     create_pending,
     decide,
     expire_stale,
@@ -252,6 +253,8 @@ async def test_mark_executed_only_once(env: PendingEnv) -> None:
     action, nonce = await env.create(env.who("rep.sales"), Approve(("manager",)))
     await env.decide(action.id, nonce, env.who("manager.sales"))
     async with env.pool.connection() as conn:
+        assert await mark_executed(conn, action.id, ok=True, result={"added": True}) is False
+        assert await claim_for_execution(conn, action.id, now=NOW) is not None
         assert await mark_executed(conn, action.id, ok=True, result={"added": True}) is True
         assert await mark_executed(conn, action.id, ok=True, result={"added": True}) is False
         loaded = await load(conn, action.id)
