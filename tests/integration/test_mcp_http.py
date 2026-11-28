@@ -1,20 +1,12 @@
 """The MCP server and approvals endpoint, driven over real HTTP with real tokens."""
 
-import dataclasses
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Callable
 from uuid import uuid4
 
 import httpx2
 import pytest
-from tests.support.http import free_port, mcp_client, serve
-from tests.support.tools import ToolEnv
-
-from helpdesk.config import Settings
-from helpdesk.mcp_server.app import create_app
-from helpdesk.mcp_server.auth import build_verifier
-from helpdesk.testing.issuer import FakeIssuer
+from tests.support.fixtures import Server
+from tests.support.http import mcp_client
 
 SIX_TOOLS = [
     "create_ticket",
@@ -24,56 +16,6 @@ SIX_TOOLS = [
     "reset_password",
     "search_kb",
 ]
-
-
-@dataclass
-class Server:
-    url: str
-    issuer: FakeIssuer
-    tools: ToolEnv
-    owner_pool: Any
-
-    def token(self, persona: str) -> str:
-        return self.issuer.mint(self.tools.company.persona(persona))
-
-    async def nonce_for(self, action_id: str) -> str:
-        async with self.owner_pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT payload->>'nonce' FROM ops.outbox WHERE payload->>'action_id' = %s",
-                (action_id,),
-            )
-            row = await cur.fetchone()
-        assert row is not None
-        return str(row[0])
-
-    async def decide(
-        self, action_id: str, token: str | None, body: dict[str, Any]
-    ) -> httpx2.Response:
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        async with httpx2.AsyncClient() as http:
-            return await http.post(
-                f"{self.url}/approvals/{action_id}/decision", json=body, headers=headers
-            )
-
-
-@pytest.fixture
-async def server(tools: ToolEnv, owner_pool: Any) -> AsyncIterator[Server]:
-    port = free_port()
-    base = f"http://127.0.0.1:{port}"
-    settings = Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        env="test",
-        database_url="x",
-        mcp_database_url="y",
-        auth_issuer="https://fake-issuer.invalid/realms/tidewell",
-        auth_audience=f"{base}/mcp",
-        mcp_allowed_hosts=[f"127.0.0.1:{port}"],
-    )
-    issuer = FakeIssuer(issuer=settings.auth_issuer, audience=settings.auth_audience)
-    tools.deps = dataclasses.replace(tools.deps, settings=settings)
-    app = create_app(tools.deps, build_verifier(settings, fake_issuer=issuer))
-    async with serve(app, port) as url:
-        yield Server(url, issuer, tools, owner_pool)
 
 
 async def test_healthz(server: Server) -> None:

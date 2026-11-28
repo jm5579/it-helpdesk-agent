@@ -7,6 +7,9 @@ import pytest
 
 _DB_DIRS = ("integration", "security")
 
+# Database, server and tool fixtures shared by tests/integration and tests/security.
+pytest_plugins = ["tests.support.fixtures"]
+
 
 def pytest_asyncio_loop_factories(
     config: pytest.Config, item: pytest.Item

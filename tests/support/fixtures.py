@@ -1,5 +1,7 @@
-"""A fresh, migrated database per test session, plus one connection pool per database role."""
+"""Shared fixtures: a fresh migrated database per session, one pool per role, the real KB,
+the tool environment, and the MCP server running over real HTTP."""
 
+import dataclasses
 import os
 import secrets
 import uuid
@@ -9,14 +11,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import psycopg
 import pytest
 from dotenv import dotenv_values
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
-from tests.support.embedding import MemoEmbedder
-from tests.support.tools import ToolEnv
 
 from helpdesk.adapters.devices.postgres import PostgresDeviceInventory
 from helpdesk.adapters.identity.fake import FakeIdentityProvider
@@ -29,7 +30,13 @@ from helpdesk.db.migrate import apply_migrations
 from helpdesk.kb.articles import Article, load_articles
 from helpdesk.kb.embedding import FastEmbedder
 from helpdesk.kb.ingest import IngestReport, ingest
+from helpdesk.mcp_server.app import create_app
+from helpdesk.mcp_server.auth import build_verifier
 from helpdesk.mcp_server.deps import Deps
+from helpdesk.testing.issuer import FakeIssuer
+from tests.support.embedding import MemoEmbedder
+from tests.support.http import free_port, serve
+from tests.support.tools import ToolEnv
 
 # Roles are cluster-wide, so tests reuse the developer's role passwords when .env has them;
 # otherwise (CI) they get fresh random ones.
@@ -175,3 +182,55 @@ def tools(
         clock=lambda: datetime.now(UTC),
     )
     return ToolEnv(deps, identity, tickets, company)
+
+
+@dataclass
+class Server:
+    """The MCP server + approvals endpoint running on a local port, with a fake token issuer."""
+
+    url: str
+    issuer: FakeIssuer
+    tools: ToolEnv
+    owner_pool: Any
+
+    def token(self, persona: str) -> str:
+        return self.issuer.mint(self.tools.company.persona(persona))
+
+    async def nonce_for(self, action_id: str) -> str:
+        async with self.owner_pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT payload->>'nonce' FROM ops.outbox WHERE payload->>'action_id' = %s",
+                (action_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return str(row[0])
+
+    async def decide(
+        self, action_id: str, token: str | None, body: dict[str, Any]
+    ) -> httpx2.Response:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        async with httpx2.AsyncClient() as http:
+            return await http.post(
+                f"{self.url}/approvals/{action_id}/decision", json=body, headers=headers
+            )
+
+
+@pytest.fixture
+async def server(tools: ToolEnv, owner_pool: AsyncConnectionPool[Any]) -> AsyncIterator[Server]:
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        env="test",
+        database_url="x",
+        mcp_database_url="y",
+        auth_issuer="https://fake-issuer.invalid/realms/tidewell",
+        auth_audience=f"{base}/mcp",
+        mcp_allowed_hosts=[f"127.0.0.1:{port}"],
+    )
+    issuer = FakeIssuer(issuer=settings.auth_issuer, audience=settings.auth_audience)
+    tools.deps = dataclasses.replace(tools.deps, settings=settings)
+    app = create_app(tools.deps, build_verifier(settings, fake_issuer=issuer))
+    async with serve(app, port) as url:
+        yield Server(url, issuer, tools, owner_pool)

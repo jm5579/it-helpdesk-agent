@@ -1,0 +1,8 @@
+# gitleaks with the default rules, plus one allowlist: the throwaway passwords that CI's
+# disposable Postgres service containers use. They exist only inside a GitHub Actions job.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Disposable CI service-container credentials"
+regexes = ['''ci-only-[a-z]+''']
