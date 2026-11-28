@@ -40,3 +40,14 @@ def test_db_bootstrap_requires_passwords(db: Any, tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "helpdesk init" in result.output
+
+
+def test_seed_loads_devices_and_knowledge_base(db: Any) -> None:
+    result = CliRunner().invoke(app, ["seed"], env=_settings_env(db))
+    assert result.exit_code == 0, result.output
+    assert "articles: 84" in result.output
+    with psycopg.connect(db.owner_dsn, connect_timeout=5) as conn:
+        row = conn.execute("SELECT count(*) FROM kb.articles WHERE id LIKE 'KB-00%'").fetchone()
+        assert row == (84,)
+        devices = conn.execute("SELECT count(*) FROM inventory.devices WHERE id LIKE 'DEV-%'")
+        assert (devices.fetchone() or (0,))[0] >= 380

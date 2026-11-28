@@ -5,6 +5,7 @@ import secrets
 import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -13,9 +14,14 @@ from dotenv import dotenv_values
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
+from tests.support.embedding import MemoEmbedder
 
+from helpdesk.company import Company, generate_company
 from helpdesk.db.bootstrap import set_login_passwords
 from helpdesk.db.migrate import apply_migrations
+from helpdesk.kb.articles import Article, load_articles
+from helpdesk.kb.embedding import FastEmbedder
+from helpdesk.kb.ingest import IngestReport, ingest
 
 # Roles are cluster-wide, so tests reuse the developer's role passwords when .env has them;
 # otherwise (CI) they get fresh random ones.
@@ -105,3 +111,27 @@ async def auditor_pool(db: DbInfo) -> AsyncIterator[AsyncConnectionPool[Any]]:
     pool = await _pool(db.auditor_dsn)
     yield pool
     await pool.close()
+
+
+@pytest.fixture(scope="session")
+def company() -> Company:
+    return generate_company()
+
+
+@pytest.fixture(scope="session")
+def corpus(company: Company) -> list[Article]:
+    return load_articles(Path("kb/articles"), company.group_paths())
+
+
+@pytest.fixture(scope="session")
+def embedder() -> MemoEmbedder:
+    """The real local model, memoized so each text is embedded once per session."""
+    return MemoEmbedder(FastEmbedder())
+
+
+@pytest.fixture(scope="session")
+async def ingested(
+    owner_pool: AsyncConnectionPool[Any], corpus: list[Article], embedder: MemoEmbedder
+) -> IngestReport:
+    async with owner_pool.connection() as conn:
+        return await ingest(conn, corpus, embedder)

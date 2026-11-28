@@ -1,16 +1,25 @@
 """The `helpdesk` command line."""
 
+import asyncio
 import os
 import secrets
+import sys
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from dotenv import dotenv_values
+from psycopg import AsyncConnection
 
+from helpdesk.company import generate_company
+from helpdesk.company.store import load_devices
 from helpdesk.config import Settings
 from helpdesk.db.bootstrap import set_login_passwords
 from helpdesk.db.migrate import apply_migrations
+from helpdesk.kb.articles import load_articles
+from helpdesk.kb.embedding import FastEmbedder
+from helpdesk.kb.ingest import IngestReport, ingest
 
 app = typer.Typer(
     no_args_is_help=True, help="IT helpdesk agent for Tidewell Logistics (fictional)."
@@ -97,3 +106,27 @@ def db_bootstrap(path: EnvPath = Path(".env")) -> None:
         passwords[role] = value
     set_login_passwords(_owner_dsn(), passwords)
     typer.echo(f"passwords set for {', '.join(sorted(passwords))}")
+
+
+def run_async[T](coro: Coroutine[Any, Any, T]) -> T:
+    """asyncio.run with a selector loop on Windows, which psycopg's async mode requires."""
+    if sys.platform == "win32":
+        return asyncio.run(coro, loop_factory=asyncio.SelectorEventLoop)
+    return asyncio.run(coro)
+
+
+async def _seed(settings: Settings) -> tuple[int, IngestReport]:
+    company = generate_company()
+    articles = load_articles(settings.kb_dir, company.group_paths())
+    embedder = FastEmbedder(settings.embedding_model)
+    async with await AsyncConnection.connect(settings.database_url, autocommit=True) as conn:
+        devices = await load_devices(conn, company.devices)
+        report = await ingest(conn, articles, embedder)
+    return devices, report
+
+
+@app.command()
+def seed() -> None:
+    """Load the fictional company's devices and ingest the knowledge base, as the owner."""
+    devices, report = run_async(_seed(Settings()))  # type: ignore[call-arg]
+    typer.echo(f"devices: {devices}, articles: {report.articles}, chunks: {report.chunks}")
