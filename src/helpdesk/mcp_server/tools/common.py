@@ -1,18 +1,30 @@
 """Input types and output helpers shared by the tools."""
 
-import re
+import unicodedata
 from typing import Annotated
 
 from pydantic import BeforeValidator, ConfigDict, StringConstraints
 
 STRICT = ConfigDict(extra="forbid")
 
-_INVISIBLE = re.compile(r"[​-‍﻿]")
+_KEEP_CONTROLS = {"\n", "\t"}
 
 
 def _clean(value: object) -> object:
-    """Drop zero-width characters and surrounding whitespace before length checks."""
-    return _INVISIBLE.sub("", value).strip() if isinstance(value, str) else value
+    """Drop invisible format characters before length checks and storage.
+
+    That covers zero-width spaces, soft hyphens, word joiners and the bidi controls (Unicode
+    category Cf), plus control characters other than newline and tab. A right-to-left override
+    could otherwise make the justification an approver reads look different from what's stored.
+    """
+    if not isinstance(value, str):
+        return value
+    kept = (
+        ch
+        for ch in value.replace("\r\n", "\n")
+        if ch in _KEEP_CONTROLS or unicodedata.category(ch) not in ("Cf", "Cc")
+    )
+    return "".join(kept).strip()
 
 
 Query = Annotated[str, BeforeValidator(_clean), StringConstraints(min_length=3, max_length=500)]

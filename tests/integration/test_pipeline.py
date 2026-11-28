@@ -76,3 +76,31 @@ async def test_failed_run_is_audited(tools: ToolEnv, auditor_pool: Any) -> None:
         await tools.call("rep.sales", "get_ticket", {"ticket_id": 424242})
     [row] = await audit_rows(auditor_pool, tools.last_request_id)
     assert (row["outcome"], row["decision"]) == ("failed", "allow")
+
+
+@pytest.mark.parametrize(
+    "justification",
+    ["‮" * 12, "⁦⁧⁨⁩­⁠" * 3, "\x00\x07\x1b" * 5],
+)
+async def test_invisible_only_justification_rejected(tools: ToolEnv, justification: str) -> None:
+    with pytest.raises(ToolInputError):
+        await tools.call(
+            "rep.sales",
+            "request_group_access",
+            {"group": "/requestable/standard/crm-users", "justification": justification},
+        )
+
+
+async def test_bidi_controls_are_stripped_before_approvers_see_them(
+    tools: ToolEnv, auditor_pool: Any
+) -> None:
+    await tools.call(
+        "rep.sales",
+        "request_group_access",
+        {
+            "group": "/requestable/standard/crm-users",
+            "justification": "Needed‮ for the⁦ Q1­ audit\nthanks",
+        },
+    )
+    [row] = await audit_rows(auditor_pool, tools.last_request_id)
+    assert row["args_redacted"]["justification"] == "Needed for the Q1 audit\nthanks"
