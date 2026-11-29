@@ -52,34 +52,31 @@ real adapters have to match it. The MCP server is exercised over real HTTP insid
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     slack["Slack app<br/>(phase 3)"]
+    agent["Agent loop: Claude or Ollama<br/>(phase 2)"]
     mcpc["Claude Code or<br/>any MCP client"]
-    agent["Agent loop<br/>Claude or Ollama<br/>(phase 2)"]
 
     subgraph gate["MCP server: the single gatekeeper"]
-        direction TB
-        auth["Token verification<br/>RS256, JWKS, audience"]
-        policy["Policy table<br/>allow / confirm / approve / deny"]
-        tools["Six tools"]
-        auth --> policy --> tools
+        direction LR
+        auth["Verify the<br/>employee's token"] --> policy["Policy: allow, confirm,<br/>approve or deny"] --> tools["Run one of<br/>six tools"]
     end
 
-    approvals["Approval endpoint<br/>nonce + approver token"]
+    approvals["Approvals<br/>nonce + approver's token"]
 
     subgraph pg["Postgres 17"]
+        direction LR
         kb[("Knowledge base<br/>pgvector + RLS")]
-        ops[("Pending actions,<br/>audit log, rate limits")]
+        ops[("Pending actions<br/>and audit log")]
     end
 
-    systems["Directory, tickets, devices<br/>fakes now; Keycloak and Zammad in phase 3"]
+    systems["Directory, tickets, devices<br/>(fakes until phase 3)"]
 
     slack --> agent --> gate
     mcpc --> gate
-    tools --> kb
-    tools --> ops
-    tools --> systems
-    approvals --> ops
+    gate --> pg
+    gate --> systems
+    approvals --> pg
 
     classDef planned stroke-dasharray: 5 5
     class slack,agent planned
